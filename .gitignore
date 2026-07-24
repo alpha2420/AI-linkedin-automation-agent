@@ -1,0 +1,11 @@
+user_data/
+node_modules/
+.env
+.env.local
+*.log
+.DS_Store
+debug/
+error_body_html.txt
+error_screenshot.png
+frontend/dist/
+backend/dist/
