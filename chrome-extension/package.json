@@ -1,0 +1,16 @@
+{
+  "name": "linkedin-ai-assistant-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension (Manifest V3): AI-personalized reply/comment/connection-note/post drafting for LinkedIn, backed by the AI-linkedin-automation-agent API.",
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "watch": "node esbuild.config.mjs --watch",
+    "build:production": "node esbuild.config.mjs --production"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}
