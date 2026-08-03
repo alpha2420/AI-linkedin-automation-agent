@@ -1,0 +1,17 @@
+node_modules
+dist
+
+# Secrets
+.env
+.env.local
+
+# Runtime data — session cookies, browser profiles, uploaded content, the local database
+user_data/
+uploads/
+prisma/dev.db
+prisma/backups/
+prisma/sqlite-data-dump.json
+
+.DS_Store
+*.log
+*.rdb
