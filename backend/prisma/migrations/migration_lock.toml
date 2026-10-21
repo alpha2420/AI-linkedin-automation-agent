@@ -1,0 +1,2 @@
+# Prisma Migrate locks this directory to the PostgreSQL provider.
+provider = "postgresql"
