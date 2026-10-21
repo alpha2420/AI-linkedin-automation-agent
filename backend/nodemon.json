@@ -1,0 +1,5 @@
+{
+  "watch": ["src", "prisma/schema.prisma"],
+  "ext": "ts,prisma",
+  "exec": "npx prisma migrate deploy && ts-node src/server.ts"
+}
