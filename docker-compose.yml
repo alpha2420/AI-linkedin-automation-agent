@@ -1,0 +1,160 @@
+services:
+  # Replaces the old backend_db SQLite volume — a single file that both `backend` and `worker`
+  # wrote to concurrently, which is exactly the kind of multi-writer contention SQLite isn't
+  # built for (several bugs in this app's history traced back to "transient SQLite lock
+  # contention"). Not exposed to the host (no `ports:`) — only reachable by other services on
+  # this compose network, same trust boundary the old SQLite volume had.
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-linkedin_agent}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in a .env file next to this docker-compose.yml}
+      - POSTGRES_DB=${POSTGRES_DB:-linkedin_agent}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-linkedin_agent}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+  # Replaces the old 2s-polling loop over the Job table (queueWorker.ts) with a real queue —
+  # BullMQ dispatches a job to the worker the instant it's enqueued instead of on the next poll
+  # tick. `--appendonly yes` persists the queue to disk so an enqueued-but-not-yet-processed job
+  # survives a container restart instead of silently vanishing (an in-memory-only Redis would
+  # lose it, leaving its Job row stuck PENDING forever with nothing left to ever pick it up).
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    image: linkedin-assistant-backend:latest
+    # Pinned to amd64: Puppeteer's Chromium download for Linux is x64-only (no native arm64
+    # build), and most real VPS hosts (Hostinger included) are x64 anyway. On Apple Silicon,
+    # Docker Desktop transparently runs this via Rosetta emulation.
+    platform: linux/amd64
+    ports:
+      # Bound to localhost only — LiteSpeed reverse-proxies to this from the public subdomain,
+      # matching how the other two agents (uvicorn --host 127.0.0.1) are not directly internet-facing.
+      - "127.0.0.1:5050:5050"
+    env_file:
+      - ./backend/.env
+    environment:
+      # See backend/src/services/dataPaths.ts: the compiled dist/ tree sits one level
+      # shallower relative to /app than src/ does relative to the local project root, so the
+      # code's default (__dirname-relative) resolution overshoots outside /app in Docker —
+      # this pins it explicitly. Must match the `worker` service's value below exactly, since
+      # both read/write the same per-account files (browser_ws.txt, vnc_info.json) here.
+      - APP_DATA_ROOT=/app/user_data
+      # This service never itself calls puppeteer.launch() (only the worker does), but
+      # getBrowserStatus needs to know the same system-wide policy the worker is running
+      # under so it trusts the VNC sidecar file (not a cross-container CDP reconnect, which
+      # doesn't work here) as its "is it running" signal — must match `worker` below.
+      - AUTOMATION_USE_XVFB=true
+      # Overrides whatever DATABASE_URL is in backend/.env (that file is also used for local,
+      # non-Docker dev against a locally-running Postgres) — inside this compose network the
+      # database is only ever reachable at the `postgres` service's hostname, never localhost.
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-linkedin_agent}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-linkedin_agent}
+      # Same override reasoning as DATABASE_URL above — inside this compose network Redis is
+      # only reachable at the `redis` service's hostname.
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - backend_user_data:/app/user_data
+      - backend_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:5050/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+  # Runs the LAUNCH_BROWSER/CLOSE_BROWSER queue worker — the only process that ever calls
+  # puppeteer.launch() (see queueWorker.ts). Without this service actually running, jobs
+  # queued by the `backend` service's /api/automation/launch route are never processed.
+  worker:
+    build: ./backend
+    image: linkedin-assistant-backend:latest
+    platform: linux/amd64
+    # Docker caps /dev/shm at 64MB by default regardless of host RAM — a well-documented cause
+    # of Chromium (the only thing in this compose file that actually renders pages) crashing
+    # under real page load. Confirmed live: Xvfb + x11vnc both exited unexpectedly mid-campaign
+    # on a host with 11GB free RAM and zero OOM-killer activity, i.e. not a real memory-pressure
+    # crash. Paired with --disable-dev-shm-usage in automation.ts's launch args for both layers
+    # of the standard Puppeteer-in-Docker mitigation.
+    shm_size: '1gb'
+    # The backend applies reviewed migrations before becoming healthy. A targeted worker
+    # restart only checks migration status; it must never mutate the schema itself.
+    command: ["sh", "-c", "npx prisma migrate status && exec node dist/queue/queueWorker.js"]
+    # init reaps Chromium/Xvfb child processes; `exec` above lets SIGTERM reach node, and the
+    # grace period lets the worker finish the invitation it is sending (instead of Docker's
+    # default 10s kill, which turned every deploy into a REVIEW_REQUIRED + paused account).
+    init: true
+    stop_grace_period: 120s
+    env_file:
+      - ./backend/.env
+    environment:
+      - AUTOMATION_USE_XVFB=true
+      - VNC_HOST=worker
+      - APP_DATA_ROOT=/app/user_data
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-linkedin_agent}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-linkedin_agent}
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - backend_user_data:/app/user_data
+      - backend_uploads:/app/uploads
+      # captureDiagnostics (debugger.ts) writes crash screenshots/HTML/replay.json under
+      # /debug at the container filesystem root (not /app — see getDebugDir's __dirname
+      # traversal). Without this, every docker compose up --build wiped it, which cost real
+      # diagnostic evidence for the exact failures being investigated multiple times tonight.
+      - backend_debug:/debug
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+volumes:
+  backend_user_data:
+  backend_uploads:
+  backend_debug:
+  postgres_data:
+  redis_data:
