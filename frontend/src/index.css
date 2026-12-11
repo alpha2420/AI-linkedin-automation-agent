@@ -1,0 +1,288 @@
+@import "tailwindcss";
+
+/*
+ * Visual direction (green + white): flat, solid, bordered surfaces (bg-card + border-border + soft shadow)
+ * are the default everywhere — this is what makes a Linear/Notion/Stripe-style layout
+ * legible. Translucent blur (.glass-panel / .glass-panel-heavy below) is reserved for
+ * exactly two surfaces — the sidebar and modal overlays — where it reads as "floating
+ * above content," not for routine cards/tables/panels.
+ */
+
+@theme {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-brand: hsl(var(--brand));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-border: hsl(var(--border));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-danger: hsl(var(--danger));
+  --color-danger-foreground: hsl(var(--danger-foreground));
+  --color-info: hsl(var(--info));
+  --color-info-foreground: hsl(var(--info-foreground));
+  --color-highlight: hsl(var(--highlight));
+  --color-highlight-soft: hsl(var(--highlight-soft));
+  --color-highlight-foreground: hsl(var(--highlight-foreground));
+
+  --font-outfit: 'Outfit', 'Inter', sans-serif;
+  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --radius-sm: 0.375rem;
+  --radius: 0.625rem;
+  --radius-lg: 1rem;
+
+  --animate-pulse-slow: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-spin-slow: spin 3s linear infinite;
+  --animate-fadeIn: fadeIn 0.25s ease-out;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer base {
+  /* Green + warm white, with soft yellow as a small highlight (about 10% of the screen:
+     tips, "Best" badges, icon tiles, the active nav marker). Background is a warm ivory so
+     the green and yellow sit together naturally.
+     Green + white theme. Primary is a confident green used for solid fills (buttons, active
+     nav, toggles); accent is the same hue used for tinted backgrounds (accent/10) and
+     highlighted text. Status tokens keep their meaning: success = green, warning = amber,
+     danger = red, info = teal. */
+  /* Light theme: white base with a soft light-yellow and light-green texture.
+     - Surfaces (cards, panels) stay pure white so content is easy to read.
+     - Light green tints: active nav, hovers, muted surfaces, chips.
+     - Light yellow: highlights, tips, the guide, the page texture.
+     - Primary stays a calm leaf green dark enough for white button text and for links
+       (WCAG AA), so nothing pale is ever used for text. */
+  :root {
+    --background: 166 76% 97%;
+    --foreground: 176 40% 17%;
+    --card: 0 0% 100%;
+    --card-foreground: 176 40% 17%;
+    --primary: 175 84% 32%;
+    --primary-foreground: 0 0% 100%;
+    --brand: 174 80% 36%;
+    --border: 172 30% 86%;
+
+    --muted: 168 50% 94%;
+    --muted-foreground: 176 14% 36%;
+
+    --highlight: 49 96% 58%;
+    --highlight-soft: 52 100% 91%;
+    --highlight-foreground: 36 78% 27%;
+
+    --accent: 175 84% 30%;
+    --accent-foreground: 0 0% 100%;
+
+    --success: 145 60% 34%;
+    --success-foreground: 0 0% 100%;
+    --warning: 35 92% 44%;
+    --warning-foreground: 0 0% 100%;
+    --danger: 356 72% 50%;
+    --danger-foreground: 0 0% 100%;
+    --info: 199 80% 38%;
+    --info-foreground: 0 0% 100%;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+
+  ::selection {
+    background: hsl(var(--highlight) / 0.45);
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--primary) / 0.55);
+    outline-offset: 2px;
+  }
+
+  .dark {
+    --background: 180 30% 6%;
+    --foreground: 170 30% 96%;
+    --card: 180 25% 9%;
+    --card-foreground: 170 30% 96%;
+    --primary: 45 30% 94%;
+    --primary-foreground: 180 25% 10%;
+    --brand: 174 70% 45%;
+    --border: 178 18% 17%;
+
+    --muted: 178 18% 14%;
+    --muted-foreground: 175 10% 66%;
+
+    --highlight: 45 96% 58%;
+    --highlight-soft: 45 40% 16%;
+    --highlight-foreground: 46 95% 72%;
+
+    --accent: 174 70% 48%;
+    --accent-foreground: 180 40% 6%;
+
+    --success: 145 58% 52%;
+    --success-foreground: 180 40% 6%;
+    --warning: 43 96% 56%;
+    --warning-foreground: 180 40% 6%;
+    --danger: 356 90% 70%;
+    --danger-foreground: 180 40% 6%;
+    --info: 199 80% 62%;
+    --info-foreground: 180 40% 6%;
+  }
+}
+
+/* Glassmorphism — reserved for the sidebar and modal overlays only (where translucency
+   reads as "floating above content"). Regular cards/panels/tables use flat bg-card +
+   border-border instead; do not reach for these classes on routine content surfaces. */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(16, 64, 40, 0.08);
+  transition: all 0.3s ease;
+}
+
+.dark .glass-panel {
+  background: rgba(14, 30, 24, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.glass-panel-heavy {
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(16, 64, 40, 0.1);
+  transition: all 0.3s ease;
+}
+
+.dark .glass-panel-heavy {
+  background: rgba(12, 26, 21, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.glass-input {
+  background: #ffffff;
+  border: 1px solid hsl(var(--border));
+  color: hsl(var(--foreground));
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.glass-input:focus {
+  outline: none;
+  border-color: hsl(var(--primary) / 0.6);
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.15);
+  background: #ffffff;
+}
+
+.dark .glass-input {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .glass-input:focus {
+  border-color: hsl(var(--primary) / 0.6);
+  background: hsl(var(--card));
+}
+
+/* Gradient text — reserve for a single sparing hero moment (e.g. a page greeting), not a
+   running pattern across headings/body copy. */
+.text-gradient {
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  background-image: linear-gradient(to right, #0f766e, #0d9488, #14b8a6);
+}
+
+.text-gradient-purple {
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  background-image: linear-gradient(to right, #0d9488, #2dd4bf);
+}
+
+/* Scrollbar: thin, neutral, green on hover */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--primary) / 0.45);
+}
+
+
+/* The app background: white with a soft wash of light yellow (top) and light green (bottom),
+   plus a very faint dot grain so large empty areas feel like paper rather than flat white. */
+.app-canvas {
+  background-color: hsl(var(--background));
+  background-image:
+    radial-gradient(1100px 520px at 12% -8%, hsl(52 100% 90% / 0.75), transparent 62%),
+    radial-gradient(900px 600px at 105% 108%, hsl(174 55% 88% / 0.7), transparent 60%),
+    radial-gradient(hsl(176 30% 30% / 0.07) 1px, transparent 1px);
+  background-size: auto, auto, 18px 18px;
+  background-attachment: fixed;
+}
+.dark .app-canvas {
+  background-image:
+    radial-gradient(1100px 520px at 12% -8%, hsl(50 60% 30% / 0.18), transparent 62%),
+    radial-gradient(900px 600px at 105% 108%, hsl(176 50% 30% / 0.2), transparent 60%),
+    radial-gradient(hsl(175 20% 90% / 0.05) 1px, transparent 1px);
+}
+
+/* Sidebar: white fading to a light yellow-green at the bottom. */
+.sidebar-surface {
+  background-image: linear-gradient(180deg, hsl(0 0% 100%) 0%, hsl(60 70% 97%) 55%, hsl(172 45% 95%) 100%);
+}
+.dark .sidebar-surface {
+  background-image: none;
+}
+
+/* Guide header: a light yellow → light green band. */
+.guide-header {
+  background-image: linear-gradient(110deg, hsl(52 100% 93%), hsl(173 50% 93%));
+}
+.dark .guide-header {
+  background-image: linear-gradient(110deg, hsl(48 40% 16%), hsl(176 30% 14%));
+}
+
+@keyframes hello-wave {
+  0%, 60%, 100% { transform: rotate(0deg); }
+  10%, 30% { transform: rotate(14deg); }
+  20%, 40% { transform: rotate(-8deg); }
+}
+.hello-wave {
+  animation: hello-wave 2.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hello-wave { animation: none; }
+}
