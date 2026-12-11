@@ -1,0 +1,1 @@
+ALTER TABLE "User" ADD COLUMN "allowImpersonation" BOOLEAN NOT NULL DEFAULT true;
