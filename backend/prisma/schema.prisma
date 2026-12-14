@@ -1,0 +1,769 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id                  String               @id @default(uuid())
+  email               String               @unique
+  name                String
+  password            String
+  sessionVersion      Int                  @default(0)
+  disabledAt          DateTime?
+  lastLoginAt         DateTime?
+  // IANA timezone for user-level automation (autopilot active hours, legacy calendar posts).
+  // Null falls back to the user's default managed account timezone, then UTC.
+  timezone            String?
+  // App pages an administrator has turned off for this user (navConfig ids, e.g. "inbox").
+  // Empty = every page. Enforced by services/pageAccess.ts on the API, not only in the menu.
+  blockedPages        String[]             @default([])
+  /// Admin-granted helper permission: may use "Log in as" on other customer accounts
+  /// (never admins or other helpers). Checked live on every request of such a session.
+  canImpersonate      Boolean              @default(false)
+  /// Set when the user asks "Forgot password?" on the sign-in page; cleared when an admin resets it.
+  passwordResetRequestedAt DateTime?
+  linkedinId          String?
+  linkedinAccessToken String?
+  linkedinTokenExpiry DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  aiMemory            AIMemory?
+  scheduledPosts      ScheduledPost[]
+  platformConnections PlatformConnection[]
+  platformAccessRequests PlatformAccessRequest[]
+  suggestedReplies    SuggestedReply[]
+  commentSuggestions  CommentSuggestion[]
+  analyticsLogs       AnalyticsLog[]
+  connectionRequests  ConnectionRequest[]
+  sessionSummaries    SessionSummary[]
+  campaigns           Campaign[]
+  linkedInAccounts    LinkedInAccount[]
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  autopilotConfig     AutopilotConfig?
+  prospects           Prospect[]
+  engagementSettings   EngagementSettings?
+  engagedPosts         EngagedPost[]
+  reengagementContacts ReengagementContact[]
+
+  @@index([disabledAt])
+}
+
+model AutopilotConfig {
+  id                           String   @id @default(uuid())
+  userId                       String   @unique
+  user                         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled                      Boolean  @default(false)
+  activeHoursStart             Int      @default(8)
+  activeHoursEnd               Int      @default(22)
+  autoPostEnabled              Boolean  @default(false)
+  autoPostIntervalHours        Int      @default(8)
+  autoCommentReplyEnabled      Boolean  @default(false)
+  commentReplySentimentFilter  String   @default("Positive,Question") // comma-separated
+  commentReplyDelayMins        Int      @default(5)
+  postsPerDay                  Int      @default(3)
+  postingFrequency             String   @default("daily")
+  allowedWeekDays              String   @default("1,3,5") // comma-separated day numbers, 0=Sun..6=Sat; used when postingFrequency = 'weekly'
+  allowedMonthDay              Int      @default(1) // day-of-month 1-31; used when postingFrequency = 'monthly'
+  automationEngine             String   @default("LOCAL") // LOCAL, N8N
+  n8nPublishPostWebhook        String?
+  n8nSendConnectionWebhook     String?
+  n8nReplyMessageWebhook       String?
+  n8nReplyCommentWebhook       String?
+  n8nQualifiedLeadWebhook      String?
+  prospectingEnabled           Boolean  @default(false)
+  prospectingSourcePostUrl     String?
+  prospectingDailyLimit        Int      @default(10)
+  prospectingFollowUpDelayDays Int      @default(2)
+  updatedAt                    DateTime @updatedAt
+}
+
+model AIMemory {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobTitle       String?
+  companyName    String?
+  industry       String?
+  location       String?
+  companyDesc    String?
+  products       String? // comma-separated or text description
+  services       String? // comma-separated or text description
+  targetAudience String? // comma-separated or text description
+  website        String?
+  brandVoice     String?
+  goals          String? // comma-separated or text description
+  writingStyle   String? // comma-separated or text description
+  preferredCTA   String?
+  preferredTone  String?
+  avoidTopics    String? // comma-separated or text description
+  knowledgeBase  String? // free-form text: user's full background, story, expertise, USP
+  schedulingLink String? // e.g. a Calendly/Cal.com URL — woven into a reply when meeting intent is detected
+  updatedAt      DateTime @updatedAt
+}
+
+model ScheduledPost {
+  id                String           @id @default(uuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedInAccountId String?
+  linkedInAccount   LinkedInAccount? @relation(fields: [linkedInAccountId], references: [id], onDelete: SetNull)
+  title             String
+  content           String
+  imageUrl          String?
+  scheduledTime     DateTime
+  status            String           @default("DRAFT") // DRAFT, SCHEDULED, PUBLISHED, FAILED, MISSED
+  // The normal owner calendar remains approved by default. Managed-account content must be
+  // approved explicitly before it can move into the scheduled publishing queue.
+  reviewStatus      String           @default("APPROVED") // DRAFT, PENDING, APPROVED, REJECTED
+  reviewNote        String?
+  reviewedAt        DateTime?
+  reviewedBy        String?
+  publishedAt       DateTime?
+  lastError         String?
+  publishAttempts   Int              @default(0)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  // Analytics metrics
+  impressions   Int          @default(0)
+  likes         Int          @default(0)
+  comments      Int          @default(0)
+  shares        Int          @default(0)
+  /// The post on LinkedIn (urn:li:activity:…), found by matching its text after publishing.
+  linkedinUrn   String?
+  statsSyncedAt DateTime?
+  /// Video attached to the post (multi-platform posting). imageUrl stays the image/PDF field.
+  videoUrl      String?
+  mediaType     String       @default("NONE") // NONE | IMAGE | VIDEO | DOCUMENT
+  /// Several pictures ("slides"), in order; imageUrl repeats the first. Empty = single image.
+  imageUrls     String[]     @default([])
+  /// One row per destination platform. Empty = legacy LinkedIn-only post (old publishing path).
+  targets       PostTarget[]
+
+  @@index([linkedInAccountId, status, scheduledTime])
+}
+
+model SuggestedReply {
+  id               String   @id @default(uuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedinUrl      String?
+  senderName       String
+  conversationText String
+  replyCategory    String // Sales, Job Opportunity, Client, Networking, Support, Spam
+  suggestedText    String
+  status           String   @default("PENDING") // PENDING, APPROVED, PROCESSING, REPLIED, REJECTED, FAILED
+  // Separate from message delivery status. Admin CRM review must never queue or send a LinkedIn message.
+  crmReviewStatus  String   @default("PENDING") // PENDING, REVIEWED
+  createdAt        DateTime @default(now())
+
+  // Conversation tracking & qualification details
+  conversationStatus  String  @default("ACTIVE") // Active, Waiting for Reply, Replied, Follow-up Required, Closed
+  qualificationStatus String  @default("POTENTIAL") // Potential, Lead, Qualified, Unqualified
+  summary             String?
+  followUpAction      String?
+  company             String?
+  industry            String?
+
+  // Set at draft time by the AI (buildInboxReplyPrompt); read back at actual send time (which
+  // can happen much later, after human review/edits) so a Prospect match can be bumped to
+  // MEETING_OFFERED without needing to re-run the AI at send time.
+  meetingIntentDetected Boolean @default(false)
+  // Set for account-level chat automation so the shared Admin Inbox can show exactly which
+  // isolated LinkedIn browser sent or drafted a reply. Legacy records remain null and are
+  // presented under their user's original/default account.
+  linkedInAccountId     String?
+
+  /// REPLY = answer to an incoming message; REENGAGE = autopilot draft re-opening a quiet thread.
+  kind             String    @default("REPLY")
+  lastActivityAt   DateTime?
+  personProfileUrl String?
+
+  @@index([linkedInAccountId, createdAt])
+  @@index([userId, kind, status])
+}
+
+model CrmImport {
+  id             String    @id @default(uuid())
+  fileName       String
+  ownerUserId    String
+  accountId      String?
+  totalRows      Int
+  importedCount  Int       @default(0)
+  duplicateCount Int       @default(0)
+  invalidCount   Int       @default(0)
+  createdAt      DateTime  @default(now())
+  leads          CrmLead[]
+}
+
+// The central CRM's durable lead record. rawData retains every mapped source column so data
+// that does not belong to a fixed CRM field (for example Market Cap or Technology) is not lost.
+model CrmLead {
+  id                String             @id @default(uuid())
+  importId          String?
+  import            CrmImport?         @relation(fields: [importId], references: [id], onDelete: SetNull)
+  ownerUserId       String
+  accountId         String?
+  dedupeKey         String             @unique
+  firstName         String?
+  lastName          String?
+  fullName          String?
+  company           String?
+  jobTitle          String?
+  email             String?
+  phone             String?
+  linkedinUrl       String?
+  city              String?
+  state             String?
+  country           String?
+  zipcode           String?
+  website           String?
+  industry          String?
+  source            String?
+  rawData           String?
+  status            String             @default("NEW") // NEW, NEEDS_LINKEDIN, QUEUED, INVITED, ACCEPTED, FAILED, SKIPPED
+  lastError         String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  campaignProspects CampaignProspect[]
+
+  @@index([ownerUserId, accountId, status])
+  @@index([linkedinUrl])
+}
+
+model AdminActivity {
+  id         String   @id @default(uuid())
+  accountId  String?
+  leadId     String?
+  campaignId String?
+  type       String
+  message    String
+  metadata   String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([accountId, createdAt])
+}
+
+model CommentSuggestion {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postUrl        String?
+  commenterName  String
+  commentText    String
+  sentiment      String // Positive, Neutral, Negative, Question
+  suggestedReply String
+  status         String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  createdAt      DateTime @default(now())
+
+  // Lead qualification details
+  isHighValue Boolean @default(false)
+  company     String?
+  role        String?
+  explanation String?
+
+  /// REPLY = reply under a comment on the user's own post; OUTBOUND = top-level comment the
+  /// engagement autopilot drafted for someone else's post.
+  kind          String    @default("REPLY")
+  engagedPostId String?
+  sentAt        DateTime?
+
+  @@index([userId, kind, status])
+}
+
+model ConnectionRequest {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  title     String?
+  company   String?
+  message   String
+  status    String   @default("PENDING") // PENDING, APPROVED, SENT, ACCEPTED, FAILED
+  createdAt DateTime @default(now())
+
+  // Populated at send time (the profile URL sendInvite navigated to) so a background sweep
+  // can periodically revisit it and detect a real acceptance, the same way campaigns do.
+  linkedinUrl    String?
+  lastVerifiedAt DateTime?
+  acceptedAt     DateTime?
+  // When the invite was actually delivered (status SENT). Autopilot's daily cap counts sends,
+  // not drafts; createdAt is only the draft time.
+  sentAt         DateTime?
+}
+
+// A single prospect discovered from LinkedIn engagement (currently: reactions on a post you
+// published), scraped, AI-qualified, and — once a human approves — sent a connection request
+// via the same URL-based path the campaign engine uses. Deliberately its own model rather than
+// bolted onto ConnectionRequest: that model's send path searches LinkedIn by name (no URL
+// input), which would reintroduce a wrong-person risk for a prospect we already have an exact
+// profile URL for, and its schema has no room for a scraped snapshot or qualification verdict.
+model Prospect {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedinUrl   String
+  sourcePostUrl String?
+  discoveredAt  DateTime @default(now())
+
+  // Scraped profile snapshot
+  name           String?
+  headline       String?
+  currentTitle   String?
+  currentCompany String?
+  aboutText      String?
+
+  // AI qualification
+  qualification       String  @default("PENDING") // PENDING, QUALIFIED, UNQUALIFIED
+  qualificationReason String?
+  connectMessage      String?
+
+  // Connection lifecycle — mirrors CampaignProspect/ConnectionRequest's status shape
+  status         String    @default("DISCOVERED") // DISCOVERED, QUALIFIED, UNQUALIFIED, APPROVED, REJECTED, INVITED, ACCEPTED, MEETING_OFFERED, FAILED, BLOCKED
+  sentAt         DateTime?
+  acceptedAt     DateTime?
+  lastVerifiedAt DateTime?
+  errorMessage   String?
+
+  // Follow-up — mirrors CampaignProspect's follow-up fields
+  followUpMessage String?
+  followUpSentAt  DateTime?
+  followUpError   String?
+
+  // Meeting intent, detected from an inbound reply on this prospect's thread
+  meetingIntentDetected Boolean   @default(false)
+  meetingLinkSentAt     DateTime?
+
+  // CRM push, via the n8n qualified-lead webhook
+  crmSyncStatus String    @default("NOT_SYNCED") // NOT_SYNCED, PENDING, SYNCED, FAILED
+  crmSyncedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // A person liking multiple posts shouldn't create duplicate prospect rows.
+  @@unique([userId, linkedinUrl])
+}
+
+model SessionSummary {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  summaryText String
+  createdAt   DateTime @default(now())
+}
+
+model AnalyticsLog {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  actionType String // post_generated, reply_suggested, comment_suggested, post_scheduled, post_published
+  details    String?
+  createdAt  DateTime @default(now())
+}
+
+model Job {
+  id        String   @id @default(uuid())
+  userId    String?
+  type      String // SWEEP, PUBLISH_POST, SEND_REPLY, SEND_CONNECT, SEND_COMMENT_REPLY
+  payload   String // JSON stringified payload
+  status    String   @default("PENDING") // PENDING, PROCESSING, COMPLETED, FAILED
+  error     String?
+  result    String? // JSON stringified result, for job types whose caller polls for a return value (e.g. REPLY_ACTIVE_CHAT/REPLY_ALL_UNREAD)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([userId, status])
+}
+
+// A single, renewed record lets the API distinguish an idle worker from a stopped worker
+// without exposing container internals to the browser. The queue worker updates it every 15 s.
+model WorkerHeartbeat {
+  id        String   @id @default("queue-worker")
+  startedAt DateTime
+  updatedAt DateTime @updatedAt
+}
+
+model Campaign {
+  id                String             @id @default(uuid())
+  userId            String
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId         String?
+  linkedInAccount   LinkedInAccount?   @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  name              String
+  status            String             @default("DRAFT") // DRAFT, VALIDATING, READY, RUNNING, PAUSED, WAITING, COMPLETED, FAILED, CANCELLED
+  dailyLimit        Int                @default(15)
+  workingDays       String             @default("Mon,Tue,Wed,Thu,Fri") // comma-separated days
+  workingHours      String             @default("09:00-17:00")
+  randomDelay       Int                @default(60) // seconds
+  timezone          String             @default("UTC")
+  maxPending        Int                @default(100)
+  messageOption     String             @default("NONE") // NONE, CUSTOM, AI
+  messageTemplate   String? // text with variables
+  followUpEnabled   Boolean            @default(false)
+  followUpDelayDays Int                @default(3)
+  followUpOption    String             @default("NONE") // NONE, CUSTOM, AI
+  followUpTemplate  String? // text with variables
+  /// Visit each person's profile and like their latest post before inviting them.
+  warmUpEnabled     Boolean            @default(false)
+  /// Hours between the warm-up visit and the invite.
+  warmUpWaitHours   Int                @default(24)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  prospects         CampaignProspect[]
+  events            OutreachEvent[]
+
+  @@index([userId, status])
+  @@index([accountId, status])
+}
+
+model CampaignProspect {
+  id                  String    @id @default(uuid())
+  campaignId          String
+  campaign            Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  crmLeadId           String?
+  crmLead             CrmLead?  @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
+  linkedinUrl         String
+  firstName           String?
+  lastName            String?
+  company             String?
+  jobTitle            String?
+  email               String?
+  location            String?
+  customFields        String? // JSON representation of custom fields
+  status              String    @default("PENDING") // PENDING, PROCESSING, CONNECTED, INVITED, ACCEPTED, IGNORED, FAILED, SKIPPED, BLOCKED
+  personalizedMessage String?
+  errorMessage        String?
+  sentAt              DateTime?
+  acceptedAt          DateTime?
+  /// The person wrote to us after the invite: follow-ups stop.
+  repliedAt           DateTime?
+  /// Warm-up visit done (profile visited, latest post liked when possible). The invite waits for it.
+  warmedAt            DateTime?
+  warmUpResult        String? // LIKED, ALREADY_LIKED, VISITED, NO_RECENT_POST, UNAVAILABLE, FAILED
+  retryCount          Int       @default(0)
+  lastAttempt         DateTime?
+  reason              String?
+  followUpMessage     String?
+  followUpSentAt      DateTime?
+  followUpError       String?
+  // Failed follow-up attempts back off exponentially and stop after a fixed cap, so a single
+  // broken thread cannot occupy the per-tick follow-up slots forever.
+  followUpAttempts    Int       @default(0)
+  followUpNextAt      DateTime?
+  lastVerifiedAt      DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([crmLeadId])
+  @@index([campaignId, status])
+  @@index([campaignId, sentAt])
+  @@index([status, lastVerifiedAt])
+}
+
+model LinkedInAccount {
+  id                     String                   @id @default(uuid())
+  userId                 String
+  user                   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username               String
+  name                   String
+  status                 String                   @default("DISCONNECTED") // CONNECTED, DISCONNECTED, EXPIRED
+  companyName            String?
+  companyLinkedinUrl     String?
+  // While true, no campaign or inbox automation may be started for this account. It is set
+  // before the Company Page opens, so a user cannot accidentally start automation while
+  // manually operating LinkedIn as a Page administrator.
+  companyWorkspaceActive Boolean                  @default(false)
+  cookiesJson            String? // Persistent session cookies
+  // Optional per-account proxy for the automation browser. proxySecret is the password,
+  // AES-256-GCM encrypted (services/accountProxy.ts); never returned by the API.
+  proxyServer            String?
+  proxyUsername          String?
+  proxySecret            String?
+  dailyLimit             Int                      @default(15)
+  workingDays            String                   @default("Mon,Tue,Wed,Thu,Fri")
+  workingHours           String                   @default("09:00-17:00")
+  timezone               String                   @default("UTC")
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+  campaigns              Campaign[]
+  chatAutomation         AccountChatAutomation?
+  companyPersona         AccountAiPersona?
+  companyContent         AccountContentItem[]
+  publishingPosts        ScheduledPost[]
+  publishingConfig       AccountPublishingConfig?
+}
+
+// Publishing rules belong to the managed LinkedIn account. This keeps an account's content
+// calendar independent from other accounts that may share the same platform owner.
+model AccountPublishingConfig {
+  id               String          @id @default(uuid())
+  accountId        String          @unique
+  account          LinkedInAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  postsPerDay      Int             @default(3)
+  postingFrequency String          @default("daily")
+  allowedWeekDays  String          @default("1,3,5")
+  allowedMonthDay  Int             @default(1)
+  updatedAt        DateTime        @updatedAt
+}
+
+// A managed account can represent a different company from the platform user's personal
+// profile. Keep its AI context separate from AIMemory so saving a Company workspace persona
+// never changes another account or the user's default assistant.
+model AccountAiPersona {
+  id             String          @id @default(uuid())
+  accountId      String          @unique
+  account        LinkedInAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  jobTitle       String?
+  companyName    String?
+  industry       String?
+  location       String?
+  companyDesc    String?
+  products       String?
+  services       String?
+  targetAudience String?
+  website        String?
+  brandVoice     String?
+  goals          String?
+  writingStyle   String?
+  preferredCTA   String?
+  preferredTone  String?
+  avoidTopics    String?
+  knowledgeBase  String?
+  schedulingLink String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+// These are internal company content drafts. They are intentionally not ScheduledPost rows:
+// a draft prepared for one managed account must never be silently published through another
+// account's shared autopilot/browser session.
+model AccountContentItem {
+  id           String          @id @default(uuid())
+  accountId    String
+  account      LinkedInAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title        String
+  content      String
+  status       String          @default("DRAFT") // DRAFT, READY, ARCHIVED
+  // This is a planning date for the Company Content Calendar. It never enters the shared
+  // publisher queue, so choosing a date cannot publish under the wrong LinkedIn account.
+  scheduledFor DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([accountId, status, updatedAt])
+  @@index([accountId, scheduledFor])
+}
+
+// Chat automation is deliberately scoped to one LinkedIn browser profile, not to the
+// platform user. This means one account can have its inbox assistant enabled while every
+// other managed account remains untouched.
+model AccountChatAutomation {
+  id        String          @id @default(uuid())
+  accountId String          @unique
+  account   LinkedInAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  enabled   Boolean         @default(false)
+  lastRunAt DateTime?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+}
+
+model OutreachEvent {
+  id         String   @id @default(uuid())
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  prospectId String?
+  type       String // CAMPAIGN_STARTED, PROFILE_OPENED, CONNECT_CLICKED, MESSAGE_GENERATED, INVITE_SENT, RETRY_SCHEDULED, etc.
+  message    String
+  timestamp  DateTime @default(now())
+}
+
+model AuditLog {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId      String?
+  prospectId      String?
+  action          String
+  ip              String?
+  browserVersion  String?
+  executorVersion String?
+  timestamp       DateTime @default(now())
+}
+
+model Notification {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId String?
+  type       String // CAMPAIGN_STARTED, CAMPAIGN_COMPLETED, DAILY_LIMIT_REACHED, SESSION_EXPIRED, etc.
+  message    String
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([userId, read, createdAt])
+}
+
+/// Credentials for one non-LinkedIn destination (Telegram channel, Discord webhook, Facebook
+/// Page, Instagram Business account, X account). LinkedIn uses the OAuth token on User.
+model PlatformConnection {
+  id            String       @id @default(uuid())
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform      String // TELEGRAM | DISCORD | FACEBOOK | INSTAGRAM | X
+  label         String // display name returned by the platform ("Acme updates", "@acme")
+  publicConfig  String       @default("{}") // JSON, non-secret: { chatId } | { pageId } | { igUserId } | {}
+  secret        String // encryptSecret(JSON of the secret fields, id); never sent to the client
+  secretHint    String // last 4 characters of the main secret
+  status        String       @default("ACTIVE") // ACTIVE | ERROR
+  lastError     String?
+  lastCheckedAt DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  targets       PostTarget[]
+
+  @@index([userId, platform])
+}
+
+/// One destination of a post. Each target has its own time, status, retries and live link, so
+/// one platform failing never blocks or duplicates another.
+model PostTarget {
+  id              String              @id @default(uuid())
+  postId          String
+  post            ScheduledPost       @relation(fields: [postId], references: [id], onDelete: Cascade)
+  platform        String // LINKEDIN | TELEGRAM | DISCORD | FACEBOOK | INSTAGRAM | X
+  connectionId    String? // null for LINKEDIN
+  connection      PlatformConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  contentOverride String? // null = use post.content
+  mediaLayout     String? // LinkedIn with several pictures: SLIDES (null) | GRID
+  scheduledTime   DateTime
+  status          String              @default("DRAFT") // DRAFT | SCHEDULED | PROCESSING | PUBLISHED | FAILED | MISSED | CANCELLED
+  attempts        Int                 @default(0)
+  nextAttemptAt   DateTime?
+  lastError       String?
+  externalId      String?
+  externalUrl     String?
+  publishedAt     DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@unique([postId, platform, connectionId])
+  @@index([status, scheduledTime])
+  @@index([postId])
+}
+
+/// One app per platform, set up once by an admin, so every user can "Connect" with OAuth.
+/// The secret is encrypted with secretBox (scope "platform-app:<platform>") and never returned.
+model PlatformApp {
+  id        String   @id @default(uuid())
+  platform  String   @unique // LINKEDIN | META | X | TELEGRAM_BOT
+  clientId  String?
+  secretEnc String?
+  extra     String   @default("{}") // JSON, non-secret: { botUsername } | { facebookConfigId }
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}
+
+/// While Meta has not approved our app, a person can only connect after the app owner adds them
+/// as a tester. This is their request: who they are on the platform, and how far it has got.
+model PlatformAccessRequest {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform    String // FACEBOOK | INSTAGRAM
+  handle      String // Facebook numeric ID or username; Instagram username (no @)
+  status      String    @default("PENDING") // PENDING | INVITED | SENT_BACK
+  requestedAt DateTime  @default(now())
+  invitedAt   DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, platform])
+  @@index([status])
+}
+
+/// Engagement autopilot settings (v1: the user's default LinkedIn account).
+model EngagementSettings {
+  id                   String    @id @default(uuid())
+  userId               String    @unique
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feedEnabled          Boolean   @default(false)
+  feedLikesEnabled     Boolean   @default(true)
+  feedCommentMode      String    @default("DRAFT") // OFF | DRAFT | AUTO
+  feedKeywords         String    @default("")
+  feedUseHomeFeed      Boolean   @default(true)
+  competitors          String    @default("")
+  minRelevance         Int       @default(70)
+  maxPostAgeDays       Int       @default(14)
+  dailyLikeLimit       Int       @default(25)
+  dailyCommentLimit    Int       @default(8)
+  reengageEnabled      Boolean   @default(false)
+  reengageMode         String    @default("DRAFT") // DRAFT | AUTO
+  reengageSilentDays   Int       @default(30)
+  reengageCooldownDays Int       @default(90)
+  dailyReengageLimit   Int       @default(10)
+  reengageScanLimit    Int       @default(40)
+  keywordCursor        Int       @default(0)
+  lastFeedRunAt        DateTime?
+  lastReengageRunAt    DateTime?
+  pausedUntil          DateTime?
+  pauseReason          String?
+  updatedAt            DateTime  @updatedAt
+}
+
+/// One row per post the feed autopilot looked at: idempotency + activity log.
+model EngagedPost {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postUrn        String
+  postUrl        String
+  authorName     String
+  authorUrl      String?
+  authorHeadline String?
+  excerpt        String
+  source         String // HOME_FEED | SEARCH:<keyword>
+  relevance      Int?
+  reason         String?
+  topicMatch     String?
+  action         String // PENDING | LIKED | ALREADY_LIKED | SKIPPED | COMMENT_DRAFTED | COMMENT_POSTED | FAILED
+  skipReason     String?
+  likedAt        DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([userId, postUrn])
+  @@index([userId, createdAt])
+  @@index([userId, likedAt])
+}
+
+/// One row per quiet conversation the re-engagement autopilot inspected (cooldown ledger).
+model ReengagementContact {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  threadUrl      String
+  personName     String
+  profileUrl     String?
+  lastActivityAt DateTime?
+  lastFromThem   Boolean?
+  verdict        String // FIT | NOT_FIT | DECLINED | UNREACHABLE | PENDING_DRAFT | CONTACTED
+  reason         String?
+  currentRole    String?
+  currentCompany String?
+  draftId        String?
+  contactedAt    DateTime?
+  nextEligibleAt DateTime?
+  checkedAt      DateTime  @default(now())
+
+  @@unique([userId, threadUrl])
+  @@index([userId, nextEligibleAt])
+  @@index([userId, contactedAt])
+}
