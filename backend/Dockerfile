@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 # System libraries required by Puppeteer's bundled Chromium, PLUS a virtual X server (Xvfb)
 # and VNC server (x11vnc) so headed Chromium can render on this display-less container — see
